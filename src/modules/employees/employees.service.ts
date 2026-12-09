@@ -4,6 +4,25 @@ import { PrismaService } from '../../database/prisma/prisma.service.js';
 import { CreateEmployeeDto } from './dto/create-employee.dto.js';
 import { UpdateEmployeeDto } from './dto/update-employee.dto.js';
 
+type BookingInterval = {
+  startAt: Date;
+  endAt: Date;
+  status: string;
+  deletedAt: Date | null;
+};
+
+function getAvailabilityStatus(bookings: BookingInterval[], now: Date): 'available' | 'occupied' {
+  return bookings.some(
+    (booking) =>
+      booking.deletedAt === null &&
+      ['pending', 'confirmed'].includes(booking.status) &&
+      booking.startAt <= now &&
+      booking.endAt > now,
+  )
+    ? 'occupied'
+    : 'available';
+}
+
 @Injectable()
 export class EmployeesService {
   constructor(private readonly prisma: PrismaService) {}
@@ -17,6 +36,7 @@ export class EmployeesService {
   async findAll(page = 1, limit = 10, search?: string, status?: string) {
     const safePage = Math.max(1, page);
     const safeLimit = Math.min(100, Math.max(1, limit));
+    const now = new Date();
     const where = {
       deletedAt: null,
       ...(status ? { status: status as 'active' | 'inactive' | 'on_leave' } : {}),
@@ -36,15 +56,31 @@ export class EmployeesService {
         skip: (safePage - 1) * safeLimit,
         take: safeLimit,
         orderBy: { createdAt: 'desc' },
-        include: { user: true, services: true },
+        include: {
+          user: true,
+          services: true,
+          bookings: {
+            where: {
+              deletedAt: null,
+              status: { in: ['pending', 'confirmed'] },
+              startAt: { lte: now },
+              endAt: { gt: now },
+            },
+            select: { startAt: true, endAt: true, status: true, deletedAt: true },
+          },
+        },
       }),
       this.prisma.employee.count({ where }),
     ]);
+    const employees = data.map(({ bookings, ...employee }) => ({
+      ...employee,
+      availabilityStatus: getAvailabilityStatus(bookings, now),
+    }));
 
     return {
       success: true,
       message: 'Registros obtenidos correctamente',
-      data,
+      data: employees,
       meta: {
         page: safePage,
         limit: safeLimit,
@@ -55,7 +91,7 @@ export class EmployeesService {
   }
 
   async findOne(id: string) {
-    const data = await this.prisma.employee.findFirst({
+    const employee = await this.prisma.employee.findFirst({
       where: { id, deletedAt: null },
       include: {
         user: true,
@@ -64,9 +100,14 @@ export class EmployeesService {
         bookings: true,
       },
     });
-    if (!data) throw new NotFoundException('Empleado no encontrado');
+    if (!employee) throw new NotFoundException('Empleado no encontrado');
+    const availabilityStatus = getAvailabilityStatus(employee.bookings, new Date());
 
-    return { success: true, message: 'Registro obtenido correctamente', data };
+    return {
+      success: true,
+      message: 'Registro obtenido correctamente',
+      data: { ...employee, availabilityStatus },
+    };
   }
 
   async update(id: string, dto: UpdateEmployeeDto) {

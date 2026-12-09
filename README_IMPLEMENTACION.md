@@ -32,3 +32,9 @@ npm run test:e2e
 ```
 
 Los pagos registrados sin pasarela se consideran operaciones administrativas pendientes. No se aprueba un pago únicamente desde el cliente.
+
+## Reglas de reservas
+
+- Solo los usuarios activos sin saldo pendiente en reservas completadas pueden crear una reserva. El saldo se calcula con los pagos aprobados y se descuentan los reembolsos aprobados.
+- No se permiten reservas que se superpongan para el mismo empleado; las reservas pendientes y confirmadas ocupan el intervalo.
+- Los empleados incluyen `availabilityStatus`: vale `occupied` durante una reserva pendiente o confirmada que esté en curso, y `available` fuera de ese intervalo. Es un estado calculado al consultar, no modifica el estado laboral persistido del empleado.

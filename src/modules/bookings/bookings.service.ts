@@ -12,6 +12,33 @@ export class BookingsService {
     return this.prisma.$transaction(async (tx) => {
       const user = await tx.user.findFirst({ where: { id: dto.userId, deletedAt: null, status: 'active' } });
       if (!user) throw new BadRequestException('El usuario no existe o no está habilitado');
+
+      const completedBookings = await tx.booking.findMany({
+        where: { userId: dto.userId, deletedAt: null, status: 'completed' },
+        select: {
+          totalPrice: true,
+          payments: {
+            where: { deletedAt: null },
+            select: { amount: true, status: true, type: true },
+          },
+        },
+      });
+      const outstandingDebt = completedBookings.reduce((totalDebt, booking) => {
+        const netPaid = booking.payments.reduce((totalPaid, payment) => {
+          if (payment.status !== 'approved') return totalPaid;
+          return payment.type === 'refund'
+            ? totalPaid.sub(payment.amount)
+            : totalPaid.add(payment.amount);
+        }, new Prisma.Decimal(0));
+        const balance = booking.totalPrice.sub(netPaid);
+        return balance.gt(0) ? totalDebt.add(balance) : totalDebt;
+      }, new Prisma.Decimal(0));
+      if (outstandingDebt.gt(0)) {
+        throw new BadRequestException(
+          `El usuario tiene una deuda pendiente de ${outstandingDebt.toFixed(2)}`,
+        );
+      }
+
       const employee = await tx.employee.findFirst({ where: { id: dto.employeeId, deletedAt: null, status: 'active' } });
       if (!employee) throw new BadRequestException('El empleado no existe o no está activo');
 
